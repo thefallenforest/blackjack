@@ -33,8 +33,8 @@ main{max-width:1250px;margin:28px auto 0;display:grid;grid-template-columns:248p
 .case-toggle span{font:700 13px var(--mono);color:var(--text)}
 .special-cards{margin-top:14px}
 .special-cards .action{width:100%;min-width:0;margin-top:6px;font-size:14px}
-.card.mystery{background:repeating-linear-gradient(45deg,#4c375e 0 4px,#30243e 4px 8px);border-color:#dcb677;color:#f6d58c;grid-template-rows:1fr auto;align-items:center;padding:5px 1px;font-weight:bold}
-.card.mystery small{font:700 9px var(--mono);letter-spacing:.03em}
+.card.special-card{background:repeating-linear-gradient(45deg,#4c375e 0 4px,#30243e 4px 8px);border-color:#dcb677;color:#f6d58c;grid-template-rows:1fr auto;align-items:center;padding:5px 1px;font-weight:bold}
+.card.special-card small{font:700 9px var(--mono);letter-spacing:.03em}
 .case-contents{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,115px);gap:12px;margin:12px 0;align-items:start}
 .case-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(66px,1fr));gap:10px}
 .case-gallery>p{grid-column:1/-1;margin:6px 0}
@@ -98,3 +98,8 @@ dialog p,dialog li{line-height:1.45}
 .shop-label{margin:16px 0 0;font-size:16px;color:var(--gold)}
 .shop-grid{margin:8px 0 14px}
 .shop-item .card{max-width:100%}
+
+.card.copycat{background:repeating-linear-gradient(45deg,#265454 0 4px,#1e3f48 4px 8px);color:#b6e6e0;border-color:#80c9c3}
+.card-target{display:block;background:none;border:0;padding:0;align-self:start}
+.card-target .card{outline:2px solid var(--gold);outline-offset:2px}
+.card-target:hover .card,.card-target:focus-visible .card{outline-color:#fff1c6;filter:brightness(1.12)}

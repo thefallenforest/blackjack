@@ -14,10 +14,18 @@ const dialog = $('dialog');
 const wager = 100;
 const maxHealth = 100;
 const handDamage = 25;
-const mysteryCard = {kind:'mystery'};
-const isMystery = card => card?.kind === mysteryCard.kind;
-const cardName = card => isMystery(card) ? 'Mystery' : card.rank + card.suit;
-const stageRewards = () => [...freshDeck().slice(0,2), mysteryCard];
+const specialCards = {
+  mystery:{name:'Mystery', symbol:'?', action:'reroll'},
+  copycat:{name:'Copy Cat', symbol:'♊', action:'copy'}
+};
+const special = card => specialCards[card?.kind];
+const cardName = card => special(card)?.name ?? card.rank + card.suit;
+function stageRewards() {
+  const choices = freshDeck().slice(0,3);
+  const roll = Math.random();
+  if (roll < 0.4) choices[2] = {kind:roll < 0.2 ? 'mystery' : 'copycat'};
+  return choices;
+}
 const storageKey = 'midnight-shoe-run-v1';
 const payouts = {loss:0, push:100, win:200, blackjack:250};
 const money = cents => '$' + (cents / 100).toFixed(2);
@@ -49,6 +57,7 @@ function loadRun() {
 
 let run = loadRun();
 let paintedStage;
+let selectedSpecial;
 let modal;
 
 function save() {
@@ -72,18 +81,19 @@ function button(label, handler, {primary=false,key,disabled=false} = {}) {
 }
 
 function cardFace(card) {
-  if (isMystery(card)) {
-    const face = element('div','card mystery');
-    face.setAttribute('aria-label','Mystery card');
-    face.append(element('span',null,'?'),element('small',null,'MYSTERY'));
+  const power = special(card);
+  if (power) {
+    const face = element('span','card special-card ' + card.kind);
+    face.setAttribute('aria-label',power.name + ' card');
+    face.append(element('span',null,power.symbol),element('small',null,power.name.toUpperCase()));
     return face;
   }
   if (!card) {
-    const back = element('div','card back','✦');
+    const back = element('span','card back','✦');
     back.setAttribute('aria-label','Face-down card');
     return back;
   }
-  const face = element('div','card' + ('♥♦'.includes(card.suit) ? ' red' : ''));
+  const face = element('span','card' + ('♥♦'.includes(card.suit) ? ' red' : ''));
   face.setAttribute('aria-label',card.rank + ' ' + ({'♠':'spades','♥':'hearts','♣':'clubs','♦':'diamonds'})[card.suit]);
   face.append(element('b',null,card.rank),element('span',null,card.suit),element('b',null,card.rank));
   return face;
@@ -98,16 +108,17 @@ function deal() {
   run.player.push(run.deck.pop());
   run.dealer.push(run.deck.pop());
   run.usedCard = false;
+  run.alteredHand = false;
   run.phase = 'playing';
   run.message = 'Hit or stand?';
   if (score(run.player) === 21 || score(run.dealer) === 21) settle();
   else render();
 }
 
-function settle() {
-  const result = resolve(run.player, run.dealer, !run.usedCard);
+function settle(effect) {
+  const result = resolve(run.player, run.dealer, !run.usedCard && !run.alteredHand);
   run.cash += payouts[result.outcome];
-  run.message = result.message;
+  run.message = effect ? effect + ' ' + result.message : result.message;
   if (result.outcome === 'loss') {
     run.playerHealth -= handDamage;
     run.message += ' You lose 25% health.';
@@ -132,33 +143,63 @@ function settle() {
   render();
 }
 
-function stand() {
-  if (run.phase !== 'playing') return;
+function stand(effect) {
+  if (selectedSpecial !== undefined || run.phase !== 'playing') return;
   while (score(run.dealer) < 17) run.dealer.push(run.deck.pop());
-  settle();
+  settle(effect);
 }
 
 function hit(index) {
-  if (run.phase !== 'playing') return;
-  if (index !== undefined) {
-    const held = run.inventory[index];
-    if (!held || (run.usedCard && !isMystery(held))) return;
-    run.inventory.splice(index,1);
-    if (isMystery(held)) {
-      const revealed = freshDeck().pop();
-      run.player.push(revealed);
-      run.message = 'Mystery revealed ' + cardName(revealed) + '.';
-    } else {
-      run.player.push(held);
-      run.usedCard = true;
-    }
-  } else {
+  if (run.phase !== 'playing' || selectedSpecial !== undefined) return;
+  if (index === undefined) {
     run.player.push(run.deck.pop());
+  } else {
+    const held = run.inventory[index];
+    if (!held) return;
+    if (special(held)) {
+      selectedSpecial = index;
+      render();
+      $('player-cards').querySelector('button').focus();
+      return;
+    }
+    if (run.usedCard) return;
+    run.player.push(run.inventory.splice(index,1)[0]);
+    run.usedCard = true;
   }
+  finishPlay();
+}
+
+function applySpecial(target) {
+  const held = run.inventory[selectedSpecial];
+  const card = run.player[target];
+  if (run.phase !== 'playing' || !special(held) || !card) return;
+  run.inventory.splice(selectedSpecial,1);
+  selectedSpecial = undefined;
+  run.alteredHand = true;
+  if (held.kind === 'mystery') {
+    const replacement = freshDeck().find(candidate => candidate.rank !== card.rank || candidate.suit !== card.suit);
+    run.player[target] = replacement;
+    finishPlay(cardName(card) + ' rerolled to ' + cardName(replacement) + '.');
+  } else {
+    run.player.push({...card});
+    finishPlay('Copy Cat duplicated ' + cardName(card) + '.');
+  }
+}
+
+function finishPlay(effect) {
   const total = score(run.player);
-  if (total > 21) settle();
-  else if (total === 21) stand();
-  else render();
+  if (total > 21) settle(effect);
+  else if (total === 21) stand(effect);
+  else {
+    if (effect) run.message = effect;
+    render();
+  }
+}
+
+function cancelSpecial() {
+  selectedSpecial = undefined;
+  render();
+  $('special-cards').querySelector('button')?.focus();
 }
 
 function render() {
@@ -196,12 +237,23 @@ function render() {
 
   const hidden = run.phase === 'playing';
   $('dealer-cards').replaceChildren(...run.dealer.map((card,i) => cardFace(hidden && i === 1 ? null : card)));
-  $('player-cards').replaceChildren(...run.player.map(cardFace));
+  const power = special(run.inventory[selectedSpecial]);
+  $('player-cards').replaceChildren(...run.player.map((card,i) => {
+    const face = cardFace(card);
+    if (!power) return face;
+    const target = element('button','card-target');
+    target.type = 'button';
+    target.setAttribute('aria-label',power.action + ' ' + cardName(card) + ', card ' + (i + 1));
+    target.addEventListener('click',() => applySpecial(i));
+    target.append(face);
+    return target;
+  }));
   $('dealer-score').textContent = run.dealer.length ? score(hidden ? run.dealer.slice(0,1) : run.dealer) + (hidden ? ' + ?' : '') : '–';
   $('player-score').textContent = run.player.length ? score(run.player) : '–';
-  $('status').textContent = run.message || 'Take a seat. The stake is $1.00.';
+  $('status').textContent = power ? 'Choose a card to ' + power.action + '.' : run.message || 'Take a seat. The stake is $1.00.';
   const controls = $('controls');
-  if (hidden) controls.replaceChildren(button('HIT',()=>hit(),{primary:true,key:'H'}),button('STAND',stand,{key:'S'}));
+  if (power) controls.replaceChildren(button('CANCEL',cancelSpecial));
+  else if (hidden) controls.replaceChildren(button('HIT',()=>hit(),{primary:true,key:'H'}),button('STAND',()=>stand(),{key:'S'}));
   else if (run.phase === 'clear') controls.replaceChildren(button('CLAIM REWARD',openShop,{primary:true}));
   else if (['lost','won'].includes(run.phase)) controls.replaceChildren(button('NEW RUN',reset,{primary:true}));
   else controls.replaceChildren(button('DEAL $1',deal,{primary:true,key:'↵'}));
@@ -210,17 +262,17 @@ function render() {
 
 function renderSpecialCards() {
   const tray = $('special-cards');
-  const mysteryCount = run.inventory.filter(isMystery).length;
-  tray.hidden = !mysteryCount;
   tray.replaceChildren();
-  if (!mysteryCount) return;
-  tray.append(
-    element('div','eyebrow','SPECIAL CARDS'),
-    button('Mystery ×' + mysteryCount, () => {
-      const index = run.inventory.findIndex(isMystery);
+  const buttons = Object.entries(specialCards).flatMap(([kind,{name}]) => {
+    const count = run.inventory.filter(card => card.kind === kind).length;
+    if (!count) return [];
+    return [button(name + ' ×' + count, () => {
+      const index = run.inventory.findIndex(card => card.kind === kind);
       if (index >= 0) hit(index);
-    },{primary:true,disabled:run.phase !== 'playing'})
-  );
+    },{primary:true,disabled:run.phase !== 'playing' || selectedSpecial !== undefined})];
+  });
+  tray.hidden = !buttons.length;
+  if (buttons.length) tray.append(element('div','eyebrow','SPECIAL CARDS'),...buttons);
 }
 
 function openCardCase() {
@@ -237,7 +289,7 @@ function openCardCase() {
     const play = button('Play',() => {
       dialog.close();
       hit(index);
-    },{disabled:run.phase !== 'playing' || (run.usedCard && !isMystery(card))});
+    },{disabled:run.phase !== 'playing' || selectedSpecial !== undefined || (run.usedCard && !special(card))});
     play.setAttribute('aria-label','Play ' + name);
     item.append(cardFace(card),play);
     gallery.append(item);
@@ -302,7 +354,7 @@ function openShop() {
   showModal('shop','Stage Cleared',[
     element('p',null,finalShop
       ? 'The House is beaten. Pick one free souvenir before closing out your run.'
-      : 'Pick one free card. Mystery reveals a random playing card when used.'),
+      : 'Pick one free card. Special cards sometimes appear among the rewards.'),
     element('h3','shop-label','Free reward'),
     rewards,
     element('h3','shop-label','Card shop · ' + money(run.cash)),
@@ -325,6 +377,7 @@ function openShop() {
 
 function reset() {
   if (dialog.open) dialog.close();
+  selectedSpecial = undefined;
   run = newRun();
   deal();
 }
@@ -333,7 +386,7 @@ $('card-case').onclick = openCardCase;
 $('rules').onclick = () => showModal('rules','Table Rules',[
   element('p',null,'Start with $8. Each hand costs $1 in game currency. Beat the dealer without going over 21. Aces count as 1 or 11, and face cards count as 10.'),
   element('p',null,'The dealer draws through 16 and stands on every 17, including soft 17. A regular win pays 1:1, a natural blackjack pays 3:2, and a tie returns your stake. The table uses Hit and Stand.'),
-  element('p',null,'Both players start each stage at full health. The loser of each hand loses 25% health. A push deals no damage. Bring the dealer to zero health to earn $2, pick one of three free cards, and visit the shop. You can play one regular card from your case per hand. Mystery cards sit on the side and each reveals a random card when you play it during your turn. Your run ends if you run out of health or money for the next stake, or if you beat the boss.'),
+  element('p',null,'Both players start each stage at full health. The loser of each hand loses 25% health. A push deals no damage. Bring the dealer to zero health to earn $2, pick one of three free cards, and visit the shop. You can play one regular card from your case per hand. Mystery rerolls a card you choose from your hand. Copy Cat adds a duplicate of a card you choose. Both are single-use. Your run ends if you run out of health or money for the next stake, or if you beat the boss.'),
   button('BACK TO TABLE',()=>dialog.close(),{primary:true})
 ]);
 $('reset').onclick = () => {
@@ -347,6 +400,7 @@ dialog.addEventListener('close',()=>{ modal = undefined; });
 document.addEventListener('keydown',event => {
   if (dialog.open || modal || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const key = event.key.toLowerCase();
+  if (key === 'escape' && selectedSpecial !== undefined) cancelSpecial();
   if (key === 'h') hit();
   if (key === 's') stand();
   if (key === 'enter' && !event.target.closest('button') && ['ready','result'].includes(run.phase)) deal();
