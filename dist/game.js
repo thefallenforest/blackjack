@@ -1,5 +1,5 @@
 import {portrait, skyline} from './art.js';
-import {freshDeck, score, resolve, suits} from './blackjack.mjs';
+import {freshDeck, score, resolve} from './blackjack.mjs';
 
 const stages = [
   ['The Backroom','Milo Spade','Vera Voss'],
@@ -20,11 +20,24 @@ const specialCards = {
 };
 const special = card => specialCards[card?.kind];
 const cardName = card => special(card)?.name ?? card.rank + card.suit;
-function stageRewards() {
-  const choices = freshDeck().slice(0,3);
-  const roll = Math.random();
-  if (roll < 0.4) choices[2] = {kind:roll < 0.2 ? 'mystery' : 'copycat'};
-  return choices;
+const choiceCount = 5;
+const revealPause = 800;
+const dealerHitPause = 650;
+
+function stageCards(existing = [], paid = false) {
+  const additions = [];
+  for (const kind of Object.keys(specialCards)) {
+    if (additions.length + existing.length >= choiceCount) break;
+    if (!existing.some(card => card.kind === kind) && Math.random() < 0.6) additions.push({kind});
+  }
+  const known = new Set(existing.map(cardName));
+  const regular = freshDeck().filter(card => !known.has(cardName(card)));
+  additions.unshift(...regular.slice(0,choiceCount - existing.length - additions.length));
+  return [...existing,...additions.map(card => paid ? {
+    ...card,
+    cost:special(card) ? 250 : ['A','K','Q','J','10'].includes(card.rank) ? 150 : 100,
+    sold:false
+  } : card)];
 }
 const storageKey = 'midnight-shoe-run-v1';
 const payouts = {loss:0, push:100, win:200, blackjack:250};
@@ -41,13 +54,17 @@ function loadRun() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (saved?.stage >= 0 && saved.stage < stages.length && Array.isArray(saved.offers)) {
+      if (saved.phase === 'clear') {
+        saved.rewards = stageCards(saved.rewards ?? []);
+        saved.offers = stageCards(saved.offers,true);
+      }
       if (typeof saved.playerHealth === 'number') return saved;
       const cleared = ['clear','won'].includes(saved.phase);
       return {
         ...saved,
         playerHealth:maxHealth,
         dealerHealth:cleared ? 0 : maxHealth - handDamage * Math.min(saved.wins ?? 0, 3),
-        rewards:saved.phase === 'clear' ? stageRewards() : [],
+        rewards:saved.rewards ?? [],
         rewardClaimed:false
       };
     }
@@ -58,6 +75,7 @@ function loadRun() {
 let run = loadRun();
 let paintedStage;
 let selectedSpecial;
+let dealerTimer;
 let modal;
 
 function save() {
@@ -111,7 +129,7 @@ function deal() {
   run.alteredHand = false;
   run.phase = 'playing';
   run.message = 'Hit or stand?';
-  if (score(run.player) === 21 || score(run.dealer) === 21) settle();
+  if (score(run.player) === 21 || score(run.dealer) === 21) stand();
   else render();
 }
 
@@ -129,10 +147,9 @@ function settle(effect) {
   if (run.dealerHealth === 0) {
     run.phase = 'clear';
     run.cash += 200;
-    run.rewards = stageRewards();
+    run.rewards = stageCards();
     run.rewardClaimed = false;
-    const start = run.stage % suits.length;
-    run.offers = ['5','A','K'].map((rank, i) => ({rank,suit:suits[(start+i)%suits.length],cost:[100,150,150][i],sold:false}));
+    run.offers = stageCards([],true);
     run.message += ' Stage cleared. +$2.00 bonus.';
   } else if (run.playerHealth === 0 || run.cash < wager) {
     run.phase = 'lost';
@@ -145,8 +162,25 @@ function settle(effect) {
 
 function stand(effect) {
   if (selectedSpecial !== undefined || run.phase !== 'playing') return;
-  while (score(run.dealer) < 17) run.dealer.push(run.deck.pop());
-  settle(effect);
+  run.phase = 'dealer';
+  run.dealerEffect = effect;
+  run.message = effect ? effect + ' Dealer reveals their hand.' : 'Dealer reveals their hand.';
+  render();
+  dealerTimer = setTimeout(dealerTurn,revealPause);
+}
+
+function dealerTurn() {
+  if (run.phase !== 'dealer') return;
+  const total = score(run.player);
+  const natural = total === 21 && run.player.length === 2 && !run.alteredHand;
+  if (total > 21 || natural || score(run.dealer) >= 17) {
+    settle(run.dealerEffect);
+    return;
+  }
+  run.dealer.push(run.deck.pop());
+  run.message = 'Dealer hits.';
+  render();
+  dealerTimer = setTimeout(dealerTurn,dealerHitPause);
 }
 
 function hit(index) {
@@ -188,8 +222,7 @@ function applySpecial(target) {
 
 function finishPlay(effect) {
   const total = score(run.player);
-  if (total > 21) settle(effect);
-  else if (total === 21) stand(effect);
+  if (total >= 21) stand(effect);
   else {
     if (effect) run.message = effect;
     render();
@@ -254,6 +287,7 @@ function render() {
   const controls = $('controls');
   if (power) controls.replaceChildren(button('CANCEL',cancelSpecial));
   else if (hidden) controls.replaceChildren(button('HIT',()=>hit(),{primary:true,key:'H'}),button('STAND',()=>stand(),{key:'S'}));
+  else if (run.phase === 'dealer') controls.replaceChildren(element('span','muted','Dealer’s turn'));
   else if (run.phase === 'clear') controls.replaceChildren(button('CLAIM REWARD',openShop,{primary:true}));
   else if (['lost','won'].includes(run.phase)) controls.replaceChildren(button('NEW RUN',reset,{primary:true}));
   else controls.replaceChildren(button('DEAL $1',deal,{primary:true,key:'↵'}));
@@ -345,7 +379,8 @@ function openShop() {
       if (offer.sold || run.cash - offer.cost < (finalShop ? 0 : wager)) return;
       run.cash -= offer.cost;
       offer.sold = true;
-      run.inventory.push({rank:offer.rank,suit:offer.suit});
+      const {cost,sold,...card} = offer;
+      run.inventory.push(card);
       render();
       openShop();
     },{disabled:offer.sold || run.cash - offer.cost < (finalShop ? 0 : wager)}));
@@ -376,6 +411,7 @@ function openShop() {
 }
 
 function reset() {
+  clearTimeout(dealerTimer);
   if (dialog.open) dialog.close();
   selectedSpecial = undefined;
   run = newRun();
@@ -386,7 +422,7 @@ $('card-case').onclick = openCardCase;
 $('rules').onclick = () => showModal('rules','Table Rules',[
   element('p',null,'Start with $8. Each hand costs $1 in game currency. Beat the dealer without going over 21. Aces count as 1 or 11, and face cards count as 10.'),
   element('p',null,'The dealer draws through 16 and stands on every 17, including soft 17. A regular win pays 1:1, a natural blackjack pays 3:2, and a tie returns your stake. The table uses Hit and Stand.'),
-  element('p',null,'Both players start each stage at full health. The loser of each hand loses 25% health. A push deals no damage. Bring the dealer to zero health to earn $2, pick one of three free cards, and visit the shop. You can play one regular card from your case per hand. Mystery rerolls a card you choose from your hand. Copy Cat adds a duplicate of a card you choose. Both are single-use. Your run ends if you run out of health or money for the next stake, or if you beat the boss.'),
+  element('p',null,'Both players start each stage at full health. The loser of each hand loses 25% health. A push deals no damage. Bring the dealer to zero health to earn $2, pick one of five free cards, and visit the shop. You can play one regular card from your case per hand. Mystery rerolls a card you choose from your hand. Copy Cat adds a duplicate of a card you choose. Both are single-use. Your run ends if you run out of health or money for the next stake, or if you beat the boss.'),
   button('BACK TO TABLE',()=>dialog.close(),{primary:true})
 ]);
 $('reset').onclick = () => {
@@ -406,4 +442,7 @@ document.addEventListener('keydown',event => {
   if (key === 'enter' && !event.target.closest('button') && ['ready','result'].includes(run.phase)) deal();
 });
 if (run.phase === 'ready') deal();
-else render();
+else {
+  render();
+  if (run.phase === 'dealer') dealerTimer = setTimeout(dealerTurn,revealPause);
+}

@@ -89,7 +89,7 @@ dialog{width:min(540px,calc(100% - 30px));max-height:85vh;background:#1a2025;bor
 dialog::backdrop{background:#080c10bb}
 dialog h2{font-size:30px;margin:0 0 8px;color:var(--gold)}
 dialog p,dialog li{line-height:1.45}
-.shop-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px;margin:18px 0}
 .shop-item{display:grid;justify-items:center;gap:9px;border:1px solid var(--border);padding:10px 4px;background:#14191c;text-align:center}
 .shop-item .action{min-width:0;padding:6px 8px;font-size:14px}
 @media(max-width:750px){main{grid-template-columns:minmax(0,1fr);margin-top:14px;gap:12px}.sidebar{grid-template-columns:1fr 1fr;gap:8px}.route{grid-column:1/-1;grid-row:2}.route ol{grid-template-columns:repeat(6,1fr);margin:8px 0 0}.route li{justify-content:center;padding:3px;min-height:33px}.route li .route-name,.route .badge{display:none}.panel{padding:10px}.balance strong{font-size:29px}.scene{height:180px}.topbar{height:66px;padding:0 16px}.brand{font-size:19px}.brand small{font-size:9px}.logo{width:35px;height:35px;font-size:27px}}
